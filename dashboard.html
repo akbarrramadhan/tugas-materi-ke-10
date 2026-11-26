@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard Relay &amp; Suhu</title>
+<style>
+  :root {
+    --bg: #f3f5f8; --card: #ffffff; --text: #1d2733; --muted: #6b7785;
+    --accent: #0094ce; --ok: #1a9e4b; --warn: #e0a800; --hot: #d33a3a; --track: #e3e8ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11161c; --card: #1a222b; --text: #e8edf2; --muted: #93a1b0; --track: #2a3541; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { padding: 20px 16px 4px; max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: .85rem; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; margin-top: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--hot); }
+  .dot.on { background: var(--ok); }
+  main { max-width: 900px; margin: 0 auto; padding: 12px 16px 32px;
+         display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .card { background: var(--card); border-radius: 14px; padding: 18px;
+          box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .card h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em;
+             color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .gauge { width: 100%; max-width: 280px; display: block; margin: 0 auto; }
+  .gauge .track { stroke: var(--track); }
+  .gauge .val { transition: stroke-dashoffset .5s, stroke .5s; }
+  .gauge text { fill: var(--text); text-anchor: middle; }
+  .meta { text-align: center; color: var(--muted); font-size: .8rem; margin-top: 4px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .label { font-weight: 600; }
+  .hint { color: var(--muted); font-size: .8rem; }
+  .switch { position: relative; width: 56px; height: 30px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider-sw { position: absolute; inset: 0; background: var(--track); border-radius: 30px;
+               cursor: pointer; transition: .2s; }
+  .slider-sw::before { content: ""; position: absolute; width: 24px; height: 24px; left: 3px; top: 3px;
+                       background: #fff; border-radius: 50%; transition: .2s; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .switch input:checked + .slider-sw { background: var(--ok); }
+  .switch input:checked + .slider-sw::before { transform: translateX(26px); }
+  .switch input:disabled + .slider-sw { opacity: .5; cursor: not-allowed; }
+  input[type=range] { width: 100%; accent-color: var(--accent); margin: 14px 0 6px; }
+  .pwm-val { font-size: 2rem; font-weight: 700; }
+  .led { height: 14px; border-radius: 7px; background: #ffd24a; margin-top: 8px;
+         transition: opacity .2s; border: 1px solid var(--track); }
+  .log { font-family: ui-monospace, Consolas, monospace; font-size: .75rem; color: var(--muted);
+         max-height: 130px; overflow-y: auto; white-space: pre-wrap; }
+  .wide { grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dashboard Relay &amp; Monitoring Suhu</h1>
+  <div class="sub">NIM <span id="nimLabel"></span> &middot; MQTT via WebSocket (HiveMQ)</div>
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">Menghubungkan…</span></div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Suhu (DHT22)</h2>
+    <svg class="gauge" viewBox="0 0 200 125" aria-label="Gauge suhu">
+      <path class="track" d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke-width="16" stroke-linecap="round"/>
+      <path id="arc" class="val" d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#1a9e4b"
+            stroke-width="16" stroke-linecap="round" stroke-dasharray="251.33" stroke-dashoffset="251.33"/>
+      <text id="tempText" x="100" y="90" font-size="30" font-weight="700">--</text>
+      <text x="100" y="112" font-size="12" style="fill:var(--muted)">°C</text>
+      <text x="20" y="120" font-size="9" style="fill:var(--muted)">-10</text>
+      <text x="180" y="120" font-size="9" style="fill:var(--muted)">50</text>
+    </svg>
+    <div class="meta" id="lastUpdate">Belum ada data</div>
+  </section>
+
+  <section class="card">
+    <h2>Kontrol Aktuator</h2>
+    <div class="row">
+      <div>
+        <div class="label">Relay (GPIO 26)</div>
+        <div class="hint" id="relayState">OFF</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="relaySwitch" disabled>
+        <span class="slider-sw"></span>
+      </label>
+    </div>
+    <hr style="border:0;border-top:1px solid var(--track);margin:18px 0">
+    <div class="row">
+      <div class="label">PWM LED (GPIO 2)</div>
+      <div class="pwm-val" id="pwmVal">0</div>
+    </div>
+    <input type="range" id="pwmSlider" min="0" max="255" step="1" value="0" disabled>
+    <div class="hint">Rentang 0–255 &middot; dikirim saat slider dilepas</div>
+    <div class="led" id="ledPreview" style="opacity:0"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Log</h2>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<script>
+  // ====== KONFIGURASI ======
+  const NIM = "2410010511";
+  const BROKER_URL = "wss://broker.hivemq.com:8884/mqtt";   // WebSocket aman (bisa dari file:// maupun https)
+  const T_SUHU  = `iot/${NIM}/sensor/suhu`;
+  const T_RELAY = `iot/${NIM}/aktuator/relay`;
+  const T_PWM   = `iot/${NIM}/aktuator/pwm`;
+  const TEMP_MIN = -10, TEMP_MAX = 50, ARC_LEN = 251.33;
+
+  const $ = id => document.getElementById(id);
+  $("nimLabel").textContent = NIM;
+
+  function log(msg) {
+    const el = $("log");
+    el.textContent = `[${new Date().toLocaleTimeString("id-ID")}] ${msg}\n` + el.textContent;
+  }
+
+  function setConnected(ok, text) {
+    $("dot").classList.toggle("on", ok);
+    $("statusText").textContent = text;
+    $("relaySwitch").disabled = !ok;
+    $("pwmSlider").disabled = !ok;
+  }
+
+  function updateGauge(temp) {
+    const frac = Math.min(1, Math.max(0, (temp - TEMP_MIN) / (TEMP_MAX - TEMP_MIN)));
+    const arc = $("arc");
+    arc.style.strokeDashoffset = ARC_LEN * (1 - frac);
+    arc.style.stroke = temp >= 35 ? "#d33a3a" : temp >= 28 ? "#e0a800" : "#1a9e4b";
+    $("tempText").textContent = temp.toFixed(1);
+    $("lastUpdate").textContent = "Update terakhir: " + new Date().toLocaleTimeString("id-ID");
+  }
+
+  function updatePwmUI(v) {
+    $("pwmVal").textContent = v;
+    $("ledPreview").style.opacity = (v / 255).toFixed(2);
+  }
+
+  const client = mqtt.connect(BROKER_URL, {
+    clientId: `web-${NIM}-${Math.random().toString(16).slice(2, 8)}`,
+    reconnectPeriod: 3000
+  });
+
+  client.on("connect", () => {
+    setConnected(true, "Terhubung ke broker");
+    client.subscribe(T_SUHU);
+    log("Terhubung, subscribe " + T_SUHU);
+  });
+  client.on("reconnect", () => setConnected(false, "Menyambung ulang…"));
+  client.on("close", () => setConnected(false, "Terputus"));
+  client.on("error", e => log("Error: " + e.message));
+
+  client.on("message", (topic, payload) => {
+    if (topic === T_SUHU) {
+      const t = parseFloat(payload.toString());
+      if (!isNaN(t)) { updateGauge(t); log(`Suhu diterima: ${t} °C`); }
+    }
+  });
+
+  $("relaySwitch").addEventListener("change", e => {
+    const cmd = e.target.checked ? "ON" : "OFF";
+    $("relayState").textContent = cmd;
+    client.publish(T_RELAY, cmd);
+    log(`Kirim relay: ${cmd}`);
+  });
+
+  $("pwmSlider").addEventListener("input", e => updatePwmUI(e.target.value));
+  $("pwmSlider").addEventListener("change", e => {
+    client.publish(T_PWM, String(e.target.value));
+    log(`Kirim PWM: ${e.target.value}`);
+  });
+</script>
+</body>
+</html>
